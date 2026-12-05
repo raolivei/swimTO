@@ -9,7 +9,7 @@ from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.orm import Session as DatabaseSession
 
 from models import Facility, Session
-from jobs import daily_refresh
+from jobs import daily_refresh, discover_swim_facilities
 from sources.base_source import FacilityData, SessionData
 from sources.facility_store import upsert_facility
 from sources.toronto_drop_in_api import TorontoDropInAPI, TorontoDropInSource
@@ -50,6 +50,31 @@ def test_duplicate_facility_id_in_another_city_is_rejected(db):
     db.commit()
     with pytest.raises(ValueError, match="collision"):
         upsert_facility(db, FacilityData("example", "Another Pool", "Mississauga"))
+
+
+def test_discovery_includes_pool_amenities_without_drop_in_programs(monkeypatch):
+    source = TorontoDropInSource()
+    feeds = {
+        source.FACILITIES_URL: [
+            {"Location ID": "123", "Facility Type (Display Name)": "Outdoor Pool"},
+            {"Location ID": "123", "Facility Type (Display Name)": "Wading Pool"},
+            {"Location ID": "456", "Facility Type (Display Name)": "Wading Pool"},
+        ],
+        source.LOCATIONS_URL: [{"LocationID": "123", "Location Name": "Example Pool"}],
+        source.DROP_IN_PROGRAMS_URL: [],
+    }
+    monkeypatch.setattr(source, "fetch_csv_data", feeds.__getitem__)
+    monkeypatch.setattr(discover_swim_facilities, "TorontoDropInAPI", lambda: source)
+    monkeypatch.setattr(discover_swim_facilities, "probe_json_api",
+                        lambda *_args: (False, 0, None))
+
+    report = discover_swim_facilities.build_discovery_report(sleep_s=0)
+
+    assert set(report) == {"123"}
+    assert report["123"]["name"] == "Example Pool"
+    assert report["123"]["has_outdoor"] is True
+    assert report["123"]["has_wading"] is True
+    assert report["123"]["schedule_source"] == "no_programs"
 
 
 def test_open_data_matches_location_ids_to_existing_slugs_and_fetches_once(monkeypatch):

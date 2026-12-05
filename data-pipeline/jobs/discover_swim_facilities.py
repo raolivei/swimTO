@@ -51,7 +51,8 @@ def fetch_pool_locations(pool_type_filter: str = "all"):
     api = TorontoDropInAPI()
 
     logger.info("Fetching Toronto Open Data Facilities...")
-    facilities = api.fetch_facilities()
+    # Discovery needs all raw amenity rows, including pools without drop-in programs.
+    facilities = api.fetch_csv_data(api.FACILITIES_URL)
     logger.info("Fetching Toronto Open Data Locations...")
     locations = api.fetch_locations()
 
